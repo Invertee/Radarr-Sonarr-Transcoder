@@ -141,7 +141,7 @@ test('profile API creates, edits, queues and deletes custom profiles while prote
   const { job } = await queued.json();
   assert.equal(job.profile.name, 'Small');
   assert.equal((await request(`/api/profiles/${profile.key}`, 'PUT', { name: 'Large', qp: 16, maxWidth: 3840 })).status, 200);
-  assert.equal((await request('/api/profiles/medium', 'PUT', { name: 'Override', qp: 16, maxWidth: 3840 })).status, 404);
+  assert.equal((await request('/api/profiles/medium', 'PUT', { name: 'Override', qp: 16, maxWidth: 3840 })).status, 200);
   assert.equal((await request('/api/profiles/medium', 'DELETE')).status, 404);
   assert.equal((await request(`/api/profiles/${profile.key}`, 'DELETE')).status, 204);
   assert.equal((await request('/api/queue', 'POST', { path: path.resolve('another.mkv'), profileKey: profile.key })).status, 400);

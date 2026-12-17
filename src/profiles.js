@@ -49,14 +49,14 @@ function normalizeTag(tag) {
 
 function getProfile(key, fallback = 'medium', customProfiles = []) {
   const normalized = normalizeTag(key);
-  return (Object.hasOwn(PROFILES, normalized) ? PROFILES[normalized] : null)
-    || customProfiles.find((profile) => profile.key === normalized)
+  return customProfiles.find(p => p.key === normalized) || (Object.hasOwn(PROFILES, normalized) ? PROFILES[normalized] : null)
+    || customProfiles.find(p => p.key === fallback)
     || (Object.hasOwn(PROFILES, fallback) ? PROFILES[fallback] : null)
-    || customProfiles.find((profile) => profile.key === fallback) || PROFILES.medium;
+    || PROFILES.medium;
 }
 
 function listProfiles({ includeSkip = true, customProfiles = [] } = {}) {
-  return [...Object.values(PROFILES), ...customProfiles].filter((profile) => includeSkip || profile.key !== 'skip');
+  return [...new Map([...Object.values(PROFILES), ...customProfiles].map(p => [p.key, p])).values()].filter((profile) => includeSkip || profile.key !== 'skip');
 }
 
 function validateCustomProfile(input) {
@@ -80,13 +80,13 @@ function selectProfileFromTags(tags, fallback = 'medium', customProfiles = []) {
 
   for (const profileKey of TAG_PRIORITY) {
     if (profileKey === 'lowres') {
-      const custom = customProfiles.find((profile) => normalizedTags.has(profile.key)
+      const custom = customProfiles.filter(p => !Object.hasOwn(PROFILES, p.key)).find((profile) => normalizedTags.has(profile.key)
         || normalizedTags.has(`transcode:${profile.key}`) || normalizedTags.has(`transcode-${profile.key}`));
       if (custom) return custom;
     }
     for (const alias of TAG_ALIASES[profileKey]) {
       if (normalizedTags.has(alias)) {
-        return PROFILES[profileKey];
+        return getProfile(profileKey, fallback, customProfiles);
       }
     }
   }

@@ -208,6 +208,11 @@ function createDatabase(databasePath, logger) {
     maxWidth INTEGER NOT NULL CHECK (maxWidth IN (854, 1280, 1920, 2560, 3840))
   )`);
 
+  sqlite.exec(`CREATE TABLE IF NOT EXISTS automation (id INTEGER PRIMARY KEY, settings TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS auto_exclusions (path TEXT PRIMARY KEY);
+    CREATE INDEX IF NOT EXISTS automatic_attempts ON jobs(path, requested_by, created_at);`);
+  sqlite.prepare("UPDATE jobs SET status='cancelled', finished_at=?, error='Interrupted scheduled job', temp_path=NULL WHERE requested_by='scheduler' AND status IN ('queued','processing')").run(now());
+
   const timestamp = now();
   sqlite.prepare(`
     INSERT OR IGNORE INTO app_stats (
@@ -309,7 +314,7 @@ function createDatabase(databasePath, logger) {
     `),
     allQueuedIds: sqlite.prepare("SELECT id FROM jobs WHERE status = 'queued' ORDER BY queue_position, id"),
     updateQueuePosition: sqlite.prepare("UPDATE jobs SET queue_position = ? WHERE id = ? AND status = 'queued'"),
-    allConversionsForService: sqlite.prepare('SELECT * FROM conversion_records WHERE source_service = ?'),
+    allConversionsForService: sqlite.prepare('SELECT c.*, j.profile_json FROM conversion_records c LEFT JOIN jobs j ON c.job_id = j.id WHERE c.source_service = ?'),
     activePaths: sqlite.prepare("SELECT path, status FROM jobs WHERE status IN ('queued', 'processing')"),
     upsertConversion: sqlite.prepare(`
       INSERT INTO conversion_records (
@@ -531,6 +536,7 @@ function createDatabase(databasePath, logger) {
 
   function conversionState(service, items) {
     cacheMediaTransaction(service, items);
+    const excluded = new Set(sqlite.prepare('SELECT path FROM auto_exclusions').all().map(row => row.path));
     const records = statements.allConversionsForService.all(service);
     const byFileId = new Map();
     const byPath = new Map();
@@ -546,9 +552,11 @@ function createDatabase(databasePath, logger) {
       const conversion = (item.fileId ? byFileId.get(Number(item.fileId)) : null) || byPath.get(item.path) || null;
       return {
         ...item,
+        excluded: excluded.has(item.path),
         queueStatus: active.get(item.path) || null,
         converted: Boolean(conversion),
         conversion: conversion ? {
+          profileName: JSON.parse(conversion.profile_json || 'null')?.name || PROFILES[conversion.profile_key]?.name || conversion.profile_key,
           profileKey: conversion.profile_key,
           convertedAt: conversion.converted_at,
           savedBytes: Number(conversion.saved_bytes),
@@ -561,7 +569,7 @@ function createDatabase(databasePath, logger) {
 
   function listCustomProfiles() {
     return sqlite.prepare('SELECT key, name, qp, maxWidth FROM custom_profiles ORDER BY name COLLATE NOCASE, key')
-      .all().map((profile) => ({ ...profile, custom: true }));
+      .all().map((profile) => ({ ...profile, custom: !Object.hasOwn(PROFILES, profile.key) }));
   }
 
   function saveCustomProfile(input, key = `custom-${randomUUID()}`) {
@@ -569,16 +577,18 @@ function createDatabase(databasePath, logger) {
     sqlite.prepare(`INSERT INTO custom_profiles (key, name, qp, maxWidth) VALUES (?, ?, ?, ?)
       ON CONFLICT(key) DO UPDATE SET name = excluded.name, qp = excluded.qp, maxWidth = excluded.maxWidth`)
       .run(key, profile.name, profile.qp, profile.maxWidth);
-    return { key, ...profile, custom: true };
+    return { key, ...profile, custom: !Object.hasOwn(PROFILES, key) };
   }
 
   return Object.freeze({
     sqlite,
+    settings: () => JSON.parse(sqlite.prepare('SELECT settings FROM automation WHERE id=1').get()?.settings || 'null') || require('./automation').defaults,
+    saveSettings: settings => sqlite.prepare('INSERT OR REPLACE INTO automation VALUES (1, ?)').run(JSON.stringify(settings)),
     baselineStats: BASELINE_STATS,
     stats,
     listCustomProfiles,
     saveCustomProfile,
-    deleteCustomProfile: (key) => Number(sqlite.prepare('DELETE FROM custom_profiles WHERE key = ?').run(key).changes) > 0,
+    deleteCustomProfile: (key) => !Object.hasOwn(PROFILES, key) && Number(sqlite.prepare('DELETE FROM custom_profiles WHERE key = ?').run(key).changes) > 0,
     enqueueJob: (job) => enqueueTransaction(job),
     getJob: (id) => statements.getJob.get(id),
     getQueue: () => statements.getQueue.all(),

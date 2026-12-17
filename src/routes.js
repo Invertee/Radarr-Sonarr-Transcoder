@@ -174,8 +174,31 @@ function createRouter({ db, worker, arrClient, config, logger, startedAt }) {
     response.json({ audioBitrate: config.audioBitrate });
   });
 
+  router.get('/api/automation', (request, response) => {
+    response.json({ ...db.settings(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  });
+  router.put('/api/automation', (request, response) => {
+    let settings;
+    try {
+      settings = require('./automation').validateSettings(request.body, listProfiles({ customProfiles: db.listCustomProfiles() }));
+    } catch (error) {
+      throw badRequest(error.message);
+    }
+    db.saveSettings(settings);
+    worker.refreshAt = 0;
+    response.json(settings);
+  });
+  router.put('/api/exclusion', (request, response) => {
+    const { path: file, excluded } = request.body || {};
+    if (typeof file !== 'string' || typeof excluded !== 'boolean') throw badRequest('Invalid exclusion');
+    validateMediaPath(file);
+    db.sqlite.prepare(excluded ? 'INSERT OR IGNORE INTO auto_exclusions VALUES (?)'
+      : 'DELETE FROM auto_exclusions WHERE path = ?').run(file);
+    response.json({ excluded });
+  });
+
   function saveProfile(request, response, key) {
-    if (key && !db.listCustomProfiles().some((profile) => profile.key === key)) {
+    if (key && !listProfiles({ includeSkip: false, customProfiles: db.listCustomProfiles() }).some((profile) => profile.key === key)) {
       return response.status(404).json({ error: 'Custom profile not found' });
     }
     let profile;
@@ -190,6 +213,9 @@ function createRouter({ db, worker, arrClient, config, logger, startedAt }) {
   router.post('/api/profiles', (request, response) => saveProfile(request, response));
   router.put('/api/profiles/:key', (request, response) => saveProfile(request, response, request.params.key));
   router.delete('/api/profiles/:key', (request, response) => {
+    if (db.settings().profileKey === request.params.key && !Object.hasOwn(PROFILES, request.params.key)) {
+      throw badRequest('Choose another automation profile before deleting this one.');
+    }
     if (!db.deleteCustomProfile(request.params.key)) {
       return response.status(404).json({ error: 'Custom profile not found' });
     }

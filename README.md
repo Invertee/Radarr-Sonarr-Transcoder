@@ -162,9 +162,17 @@ Media with no recognised tag uses `DEFAULT_PROFILE`, which defaults to `medium`.
 
 When conflicting tags are present, priority is: `skip`, `lowres`, `low`, `medium`, `high`. Use one transcoder profile tag per series or movie.
 
-## Custom profiles and size estimates
+## Automatic conversions
 
-Open **Profiles** to create, edit or delete a named custom conversion profile. The quality slider moves from smaller files to higher quality; the resolution slider sets a maximum of 480p, 720p, 1080p, 1440p or 2160p. The resolution labels describe standard widescreen widths; aspect ratio is preserved and smaller sources are never enlarged. The built-in presets remain available.
+Open **Automation** to enable a daily window in the displayed server time zone. Defaults are off, 23:00–06:00, Medium and 1 GB/hour. The worker checks configured Sonarr and Radarr libraries when idle and refreshes the list hourly during the window. Manual and webhook jobs go first. At stop time the current job can finish, including its retry.
+
+Files are ranked together by GB/hour using Arr metadata and series runtime as a fallback. Set the minimum to zero to include all known rates. Missing rates, unsupported containers, tracked conversions, Arr skip tags and files marked **Exclude from auto** are skipped. Exclusions follow the file path and allow manual conversions. Failed or cancelled automatic jobs are eligible again next window. The selected schedule profile applies to all eligible files.
+
+**Maximum growth** applies to every conversion even when scheduling is off. The default allows 20% growth. After 25% progress, a projection more than 10% above the allowed size for 30 seconds of media triggers an early stop. Actual bytes over the limit also trigger a stop. The worker checks final size before replacement and retries an oversized encode once at +4 QP (capped at 36). If the retry is too large or QP is already 36, the job fails and the original stays in place. Retry settings appear in history and on converted badges without changing the saved profile.
+
+## Conversion profiles and size estimates
+
+Open **Profiles** to edit any encoding preset or create, edit and delete custom profiles. Built-in presets keep their original tag keys and cannot be deleted. The quality slider moves from smaller files to higher quality; the resolution slider sets a maximum of 480p, 720p, 1080p, 1440p or 2160p. The resolution labels describe standard widescreen widths; aspect ratio is preserved and smaller sources are never enlarged. The built-in presets remain available.
 
 Saved profiles are stored in SQLite and appear in the manual-file, movie and episode profile selectors. Each job snapshots its profile when queued, so later edits or deletion do not change pending conversions or their history. For automated imports, apply the stable Sonarr/Radarr tag displayed in the profile editor (or prefix it with `transcode:`). A skip tag takes priority, then a custom profile, then the built-in quality tags. Use only one custom profile tag per item. `DEFAULT_PROFILE` can also be set to the saved profile's key.
 

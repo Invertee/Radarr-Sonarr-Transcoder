@@ -3,6 +3,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { jobLogPath } = require('./job-log');
+const { nextAutomatic } = require('./automation');
 const { getProfile } = require('./profiles');
 const { estimateOutputSize, estimateFromProgress } = require('../public/conversion-estimates');
 const {
@@ -70,6 +71,7 @@ class QueueWorker {
       this.activeAbortController.abort();
     }
     await this.loopPromise;
+    await this.scanning;
   }
 
   cancelActive() {
@@ -84,7 +86,7 @@ class QueueWorker {
   async runLoop() {
     while (this.running) {
       try {
-        const job = this.db.claimNextJob();
+        const job = this.db.claimNextJob() || nextAutomatic(this);
         if (!job) {
           await delay(this.config.queuePollMs);
           continue;
@@ -153,20 +155,7 @@ class QueueWorker {
         audioStreams: inputProbe.audioStreams
       });
 
-      await transcode({
-        jobId: job.id,
-        inputPath: job.path,
-        outputPath: tempPath,
-        profile,
-        durationSeconds: inputProbe.durationSeconds,
-        config: this.config,
-        logger: this.logger,
-        signal: this.activeAbortController.signal,
-        onProgress: (progress) => this.handleProgress(job.id, progress)
-      });
-
-      this.throwIfCancelled();
-      const outputProbe = await probeFile(tempPath, this.config);
+      const outputProbe = await this.encode(job, profile, inputProbe, tempPath);
       verifyOutput(inputProbe, outputProbe);
       this.activeJob.outputBytes = outputProbe.sizeBytes;
       this.activeJob.sizeEstimate = { estimatedOutputBytes: outputProbe.sizeBytes, method: 'complete' };
@@ -206,7 +195,7 @@ class QueueWorker {
       }
     } catch (error) {
       if (error instanceof CancelledError) {
-        if (this.abortReason === 'shutdown') {
+        if (this.abortReason === 'shutdown' && job.requested_by !== 'scheduler') {
           this.db.requeueProcessingJob(job.id, 'Requeued during service shutdown');
           this.logger.info('Active job requeued during service shutdown', { jobId: job.id });
         } else {
@@ -230,6 +219,55 @@ class QueueWorker {
       this.activeAbortController = null;
       this.abortReason = null;
       this.lastProgressWrite = 0;
+    }
+  }
+
+  async encode(job, original, input, tempPath) {
+    const limit = input.sizeBytes * (1 + this.db.settings().growth / 100);
+    const signal = this.activeAbortController.signal;
+    let profile = original;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      this.throwIfCancelled();
+      const oversized = new AbortController();
+      let highSince = null;
+      try {
+        await transcode({
+          jobId: job.id, inputPath: job.path, outputPath: tempPath, profile,
+          durationSeconds: input.durationSeconds, config: this.config, logger: this.logger,
+          signal: AbortSignal.any([signal, oversized.signal]),
+          onProgress: progress => {
+            this.handleProgress(job.id, progress);
+            const seconds = progress.outputTimeSeconds;
+            if (!progress.outputBytes || seconds <= 0) return;
+            const projected = progress.outputBytes * input.durationSeconds / seconds;
+            if (progress.percent < 25 || projected <= limit * 1.1) highSince = null;
+            else highSince ??= seconds;
+            if (progress.outputBytes > limit || (highSince !== null && seconds - highSince >= 30)) {
+              oversized.abort();
+            }
+          }
+        });
+      } catch (error) {
+        if (!(error instanceof CancelledError && oversized.signal.aborted)) throw error;
+      }
+      this.throwIfCancelled();
+      if (!oversized.signal.aborted) {
+        const output = await probeFile(tempPath, this.config);
+        this.throwIfCancelled();
+        if (output.sizeBytes <= limit) return output;
+      }
+      if (attempt || profile.qp >= 36) {
+        throw new Error('Output exceeds the configured growth limit or is projected to exceed it. Original retained.');
+      }
+      await removeTemp(tempPath);
+      this.throwIfCancelled();
+      const qp = Math.min(36, profile.qp + 4);
+      profile = { ...profile, qp, name: `${profile.name} · retry QP ${qp}` };
+      this.logger.warn('Output too large, retrying', { jobId: job.id, qp });
+      this.db.sqlite.prepare('UPDATE jobs SET profile_json = ?, progress = 0 WHERE id = ?')
+        .run(JSON.stringify(profile), job.id);
+      Object.assign(this.activeJob, { profile: profile.name, progress: 0, outputBytes: null,
+        outputTimeSeconds: 0, sizeEstimate: estimateOutputSize(input, profile, this.config.audioBitrate) });
     }
   }
 

@@ -196,7 +196,7 @@ async function loadProfiles() {
   }
   const editing = elements.profileEditorKey.value;
   elements.profileEditorKey.innerHTML = '<option value="">New custom profile</option>' + state.profiles
-    .filter((profile) => profile.custom)
+    .filter((profile) => profile.key !== 'skip')
     .map((profile) => `<option value="${escapeHtml(profile.key)}">${escapeHtml(profile.name)}</option>`).join('');
   elements.profileEditorKey.value = state.profiles.some((profile) => profile.key === editing) ? editing : '';
   renderMovies();
@@ -215,11 +215,11 @@ function updateProfileSliders() {
 }
 
 function editProfile() {
-  const profile = state.profiles.find((item) => item.key === elements.profileEditorKey.value && item.custom);
+  const profile = state.profiles.find((item) => item.key === elements.profileEditorKey.value);
   elements.profileName.value = profile?.name || '';
   elements.profileQuality.value = 36 - (profile?.qp ?? 24);
   elements.profileResolution.value = Math.max(0, profileWidths.indexOf(profile?.maxWidth ?? 1920));
-  elements.deleteProfileButton.disabled = !profile;
+  elements.deleteProfileButton.disabled = !profile?.custom;
   elements.profileTag.textContent = profile ? `Sonarr / Radarr tag: ${profile.key}` : '';
   updateProfileSliders();
 }
@@ -475,11 +475,18 @@ function renderSonarrFiles() {
         ${rateCell(file.sizeBytes, hasActualDuration ? actualDuration : estimatedDuration, hasActualDuration ? false : 'episode')}
         <td>${escapeHtml(file.resolution || 'Unknown')}</td>
         <td>${escapeHtml(formatAudio(file))}</td>
-        <td class="media-state-cell">${mediaState(file)}</td>
+        <td class="media-state-cell">${mediaState(file)} ${exclusionButton(file, index)}</td>
         <td><div class="inline-actions"><button class="button button--small button--outline" type="button" data-action="probe-sonarr" data-index="${index}" ${!file.path ? 'disabled' : ''}>Probe</button><button class="button button--small button--primary" type="button" data-action="queue-sonarr" data-index="${index}" ${!file.path || file.queueStatus ? 'disabled' : ''} ${file.queueStatus ? 'data-persist-disabled="true"' : ''}>${file.queueStatus ? escapeHtml(file.queueStatus) : 'Convert'}</button></div></td>
       </tr>
     `;
   }).join('');
+}
+
+function exclusionButton(item, index) {
+  if (!item.path) return '';
+  return `<button type="button" class="button button--small button--outline" data-action="exclude"
+    data-service="${item.service}" data-index="${index}" aria-pressed="${item.excluded}">
+    ${item.excluded ? 'Excluded · allow auto' : 'Exclude from auto'}</button>`;
 }
 
 function mediaState(item) {
@@ -494,7 +501,7 @@ function mediaState(item) {
     } else if (Number.isFinite(saved) && saved < 0) {
       label = `Converted (grew ${formatBytes(Math.abs(saved))})`;
     }
-    return statusPill('converted', label);
+    return statusPill('converted', [label, item.conversion?.profileName || item.conversion?.profileKey].filter(Boolean).join(' · '));
   }
   return statusPill('unknown', 'Not tracked');
 }
@@ -531,7 +538,7 @@ function renderMovies() {
         ${rateCell(movie.hasFile ? movie.sizeBytes : null, movie.durationSeconds)}
         <td>${movie.hasFile ? escapeHtml(movie.resolution || 'Unknown') : '-'}</td>
         <td>${movie.hasFile ? escapeHtml(formatAudio(movie)) : '-'}</td>
-        <td class="media-state-cell">${movie.hasFile ? mediaState(movie) : statusPill('unknown', 'No file')}</td>
+        <td class="media-state-cell">${movie.hasFile ? mediaState(movie) : statusPill('unknown', 'No file')} ${exclusionButton(movie, index)}</td>
         <td><div class="inline-actions"><button class="button button--small button--outline" type="button" data-action="probe-radarr" data-index="${index}" ${!movie.hasFile || !movie.path ? 'disabled' : ''}>Probe</button><button class="button button--small button--primary" type="button" data-action="queue-radarr" data-index="${index}" ${!movie.hasFile || !movie.path || movie.queueStatus ? 'disabled' : ''} ${movie.queueStatus ? 'data-persist-disabled="true"' : ''}>${movie.queueStatus ? escapeHtml(movie.queueStatus) : 'Convert'}</button></div></td>
       </tr>
     `;
@@ -626,7 +633,24 @@ async function activatePanel(panelId) {
   document.querySelectorAll('.tab').forEach((tab) => tab.classList.toggle('is-active', tab.dataset.panel === panelId));
   document.querySelectorAll('.panel').forEach((panel) => panel.classList.toggle('is-active', panel.id === panelId));
 
-  if (panelId === 'tvPanel') {
+  if (panelId === 'automationPanel') {
+    byId('automationForm').inert = true;
+    byId('saveAutomation').disabled = true;
+    try {
+      const settings = await api('/api/automation');
+      byId('scheduleZone').textContent = `Daily schedule in server time (${settings.zone})`;
+      byId('autoEnabled').checked = settings.enabled;
+      byId('autoProfile').innerHTML = profileOptions(settings.profileKey);
+      byId('autoStart').value = settings.start;
+      byId('autoStop').value = settings.stop;
+      byId('autoMinimum').value = settings.minimum;
+      byId('autoGrowth').value = settings.growth;
+      byId('saveAutomation').disabled = false;
+      byId('automationForm').inert = false;
+    } catch (error) {
+      showToast(error.message, true);
+    }
+  } else if (panelId === 'tvPanel') {
     await loadSeries();
   } else if (panelId === 'moviesPanel') {
     await loadMovies();
@@ -646,7 +670,15 @@ async function handleAction(event) {
   button.disabled = true;
   try {
     const action = button.dataset.action;
-    if (action === 'queue-up') {
+    if (action === 'exclude') {
+      const movie = button.dataset.service === 'radarr';
+      const item = (movie ? state.movies : state.sonarrFiles)[Number(button.dataset.index)];
+      const result = await api('/api/exclusion', { method: 'PUT',
+        body: JSON.stringify({ path: item.path, excluded: !item.excluded }) });
+      item.excluded = result.excluded;
+      if (movie) renderMovies();
+      else renderSonarrFiles();
+    } else if (action === 'queue-up') {
       await moveQueueJob(button.dataset.id, -1);
     } else if (action === 'queue-down') {
       await moveQueueJob(button.dataset.id, 1);
@@ -700,6 +732,19 @@ function cacheElements() {
 }
 
 function bindEvents() {
+  byId('automationForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    try {
+      await api('/api/automation', { method: 'PUT', body: JSON.stringify({
+        enabled: byId('autoEnabled').checked, profileKey: byId('autoProfile').value,
+        start: byId('autoStart').value, stop: byId('autoStop').value,
+        minimum: Number(byId('autoMinimum').value), growth: Number(byId('autoGrowth').value)
+      }) });
+      showToast('Automation settings saved.');
+    } catch (error) {
+      showToast(error.message, true);
+    }
+  });
   document.querySelectorAll('.tab').forEach((tab) => {
     tab.addEventListener('click', () => void activatePanel(tab.dataset.panel));
   });
@@ -816,7 +861,7 @@ function bindEvents() {
       await loadProfiles();
       elements.profileEditorKey.value = profile.key;
       editProfile();
-      showToast('Custom profile saved.');
+      showToast('Profile saved.');
     } catch (error) {
       showToast(error.message, true);
     } finally {

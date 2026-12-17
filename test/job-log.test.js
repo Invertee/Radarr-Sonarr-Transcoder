@@ -101,7 +101,7 @@ test('worker retains failed logs and removes completed and cancelled logs', asyn
   const statuses = [];
   const worker = new QueueWorker({ config: { ...config, cacheDir: directory, defaultProfile: 'medium' },
     logger: { info() {}, warn() {}, error() {} }, arrClient: { async rescanJob() {} },
-    db: { updateInputMetadata() {}, completeJob() { statuses.push('completed'); },
+    db: { settings: () => ({ growth: 20 }), updateInputMetadata() {}, completeJob() { statuses.push('completed'); },
       failJob() { statuses.push('failed'); }, cancelProcessingJob() { statuses.push('cancelled'); } } });
   for (const [index, status] of ['failed', 'completed', 'cancelled'].entries()) {
     outcome = status;

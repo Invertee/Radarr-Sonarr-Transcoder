@@ -65,6 +65,7 @@
       <button class="tab" data-panel="tvPanel" type="button">TV Shows</button>
       <button class="tab" data-panel="moviesPanel" type="button">Movies</button>
       <button class="tab" data-panel="historyPanel" type="button">History</button>
+      <button class="tab" data-panel="automationPanel" type="button">Automation</button>
       <button class="tab" data-panel="profilesPanel" type="button">Profiles</button>
       <button class="tab" data-panel="logsPanel" type="button">Logs</button>
     </nav>
@@ -180,10 +181,29 @@
       </div>
     </section>
 
+    <section id="automationPanel" class="panel">
+      <div class="panel-header"><div>
+        <h2>Automatic conversions</h2>
+        <p id="scheduleZone">Loading schedule…</p>
+      </div></div>
+      <form id="automationForm" class="profile-editor">
+        <label><input type="checkbox" id="autoEnabled" style="width:auto"> Enable daily schedule</label>
+        <label>Default profile<select id="autoProfile" required></select></label>
+        <label>Start time<input type="time" id="autoStart" required></label>
+        <label>Stop starting new jobs at<input type="time" id="autoStop" required></label>
+        <label>Minimum GB per hour<input type="number" min="0" step="any" id="autoMinimum" required>
+          <span class="profile-help">Largest first across TV and movies. Set to 0 for all known rates.</span></label>
+        <label>Maximum growth (%) for all conversions<input type="number" min="0" max="500" id="autoGrowth" required>
+          <span class="profile-help">Retry once at +4 QP (up to 36). Keep the original if still too large.</span></label>
+        <div><button id="saveAutomation" type="submit" class="button button--primary" disabled>Save settings</button></div>
+      </form>
+      <p class="profile-help">Overnight windows can cross midnight. Active jobs finish after the stop time. Manual and webhook jobs take priority. Use the exclusion buttons in Movies and TV Shows to skip individual files.</p>
+    </section>
+
     <section id="profilesPanel" class="panel">
       <div class="panel-header">
         <div>
-          <h2>Custom Conversion Profiles</h2>
+          <h2>Conversion Profiles</h2>
           <p>Save a quality and resolution limit, then choose your profile for any conversion.</p>
         </div>
       </div>
@@ -276,7 +296,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="/conversion-estimates.js?v=2.3.1" defer></script>
-  <script src="/app.v2.3.1.js?v=2.3.1-episode-rate" defer></script>
+  <script src="/app.v2.3.1.js?v=2.3.1-automation" defer></script>
   <script src="/table-tools.v2.1.0.js?v=2.1.0" defer></script>
   <script src="/episode-modal.v2.2.0.js?v=2.3.1-media-info" defer></script>
 </body>
