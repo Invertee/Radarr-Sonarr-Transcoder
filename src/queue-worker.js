@@ -227,6 +227,7 @@ class QueueWorker {
   async encode(job, original, input, tempPath) {
     const limit = input.sizeBytes * (1 + this.db.settings().growth / 100);
     const signal = this.activeAbortController.signal;
+    const copyAudio = new Set();
     let profile = original;
     for (let attempt = 0; attempt < 2; attempt++) {
       this.throwIfCancelled();
@@ -235,6 +236,7 @@ class QueueWorker {
       try {
         await transcode({
           jobId: job.id, inputPath: job.path, outputPath: tempPath, profile,
+          audioTracks: input.audioTracks, copyAudio,
           durationSeconds: input.durationSeconds, config: this.config, logger: this.logger,
           signal: AbortSignal.any([signal, oversized.signal]),
           onProgress: progress => {

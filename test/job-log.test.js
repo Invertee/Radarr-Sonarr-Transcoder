@@ -111,3 +111,46 @@ test('worker retains failed logs and removes completed and cancelled logs', asyn
     else await assert.rejects(fs.access(jobLogPath(config, index + 10)), { code: 'ENOENT' });
   }
 });
+
+test('AAC layout failure retries only the rejected mapped AAC track and bounds retries', async context => {
+  const { directory, config } = await fixture(context);
+  const calls = [];
+  const failure = [
+    '[aac @ 0x1] Assuming an incorrectly encoded 7.1 channel layout',
+    '[aac @ 0x2] Unsupported channel layout "6 channels"',
+    '[aac @ 0x2] Qavg: nan',
+    '[aost#0:2/aac @ 0x3] Error while opening encoder - maybe incorrect parameters'
+  ].join('\n');
+  let succeed = true;
+  context.mock.method(childProcess, 'spawn', (command, args) => {
+    calls.push(args);
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    setImmediate(() => {
+      const ok = succeed && args.includes('-c:a:1');
+      child.stderr.end(ok ? '' : failure);
+      child.stdout.end();
+      child.emit('close', ok ? 0 : 234, null);
+    });
+    return child;
+  });
+  delete require.cache[require.resolve('../src/ffmpeg')];
+  const { transcode } = require('../src/ffmpeg');
+  const tracks = [{ index: 1, codec: 'aac', channels: 8 }, { index: 9, codec: 'aac', channels: 6 }];
+  const options = { jobId: 4, inputPath: path.join(directory, 'in.mkv'), outputPath: path.join(directory, 'out.mkv'),
+    config, logger: { warn() {} }, durationSeconds: 60, profile: { ...getProfile('medium'), keepAudio: tracks } };
+  await transcode(options);
+  assert.equal(calls.length, 2);
+  const retry = calls[1];
+  assert.ok(retry.includes('0:9'));
+  assert.equal(retry[retry.indexOf('-c:a:1') + 1], 'copy');
+  assert.equal(retry[retry.indexOf('-c:a') + 1], 'aac');
+  assert.ok(!retry.includes('-c:a:0'));
+  succeed = false;
+  await assert.rejects(transcode({ ...options, profile: getProfile('medium'), audioTracks: tracks }), /234/);
+  assert.equal(calls.length, 4);
+  tracks[1].codec = 'dts';
+  await assert.rejects(transcode(options), /234/);
+  assert.equal(calls.length, 5);
+});

@@ -141,7 +141,7 @@ function selectedAudioCount(input, profile) {
   return profile.keepAudio.length;
 }
 
-function buildFfmpegArgs({ inputPath, outputPath, profile, config }) {
+function buildFfmpegArgs({ inputPath, outputPath, profile, config, copyAudio = [] }) {
   const extension = supportedContainer(inputPath);
   const videoFilter = `format=nv12,hwupload,scale_vaapi=w='min(iw,${profile.maxWidth})':h=-2:format=nv12`;
   const args = [
@@ -164,6 +164,7 @@ function buildFfmpegArgs({ inputPath, outputPath, profile, config }) {
     '-max_muxing_queue_size', '4096'
   ];
 
+  for (const index of copyAudio) args.push(`-c:a:${index}`, 'copy');
   if (profile.keepAudio && !profile.keepAudio.some(track => track.isDefault)) {
     args.push('-disposition:a:0', '+default');
   }
@@ -242,9 +243,40 @@ function createTempOutput(jobId, inputPath, cacheDir) {
   return path.join(cacheDir, `transcode-job-${jobId}-${token}${extension}`);
 }
 
-async function transcode({ jobId, inputPath, outputPath, profile, durationSeconds, config, logger, signal, onProgress }) {
+// One video stream precedes the audio streams. FFmpeg reports the absolute
+// output index, while -c:a:N uses the ordinal among mapped audio tracks.
+function rejectedAacTrack(details, tracks) {
+  const layout = /\[aac @ [^\]]+\] Unsupported channel layout ["'](\d+) channels["']/i.exec(details);
+  if (!layout) return -1;
+  const encoder = /\[aost#0:(\d+)\/aac @ [^\]]+\] Error while opening encoder/i.exec(details.slice(layout.index));
+  if (!encoder) return -1;
+  const index = Number(encoder[1]) - 1;
+  const track = tracks[index];
+  return track?.codec === 'aac' && track.channels === Number(layout[1]) ? index : -1;
+}
+
+async function transcode(options) {
+  const { profile, audioTracks, signal, logger, jobId, copyAudio = new Set() } = options;
+  const tracks = profile.keepAudio || audioTracks || [];
+  while (true) {
+    if (signal?.aborted) throw new CancelledError();
+    try {
+      return await runTranscode({ ...options, copyAudio });
+    } catch (error) {
+      if (!(error instanceof FfmpegError) || (profile.audioCodec || 'aac') !== 'aac') throw error;
+      const index = rejectedAacTrack(error.details, tracks);
+      if (index < 0 || copyAudio.has(index)) throw error;
+      copyAudio.add(index);
+      logger.warn('Unsupported AAC layout, retrying with original audio for this track', {
+        jobId, inputStream: tracks[index].index, channels: tracks[index].channels
+      });
+    }
+  }
+}
+
+async function runTranscode({ jobId, inputPath, outputPath, profile, durationSeconds, config, logger, signal, onProgress, copyAudio }) {
   await fsp.mkdir(path.dirname(outputPath), { recursive: true });
-  const args = buildFfmpegArgs({ inputPath, outputPath, profile, config });
+  const args = buildFfmpegArgs({ inputPath, outputPath, profile, config, copyAudio });
   const archivePath = jobLogPath(config, jobId);
   await fsp.mkdir(path.dirname(archivePath), { recursive: true });
   const ffmpegLog = fs.createWriteStream(config.ffmpegLogPath, { flags: 'w' });
