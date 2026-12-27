@@ -107,6 +107,12 @@ async function probeFile(filePath, config, { full = false } = {}) {
     height: Number(video?.height || 0) || null,
     videoCodec: video?.codec_name || null,
     audioStreams: audio.length,
+    audioTracks: audio.map(stream => ({
+      index: stream.index, codec: stream.codec_name || 'unknown', channels: stream.channels || 0,
+      language: stream.tags?.language || stream.tags?.LANGUAGE || 'und',
+      title: stream.tags?.title || stream.tags?.TITLE || '',
+      isDefault: Boolean(stream.disposition?.default)
+    })),
     subtitleStreams: subtitles.length,
     attachmentStreams: attachments.length,
     audioLanguages,
@@ -123,6 +129,18 @@ function supportedContainer(filePath) {
   throw new FfmpegError(`Unsupported output container ${extension || '(none)'}. Supported containers are MKV, MP4, M4V, MOV and M2TS.`);
 }
 
+// Check the source again at execution time in case a queued file was replaced.
+function selectedAudioCount(input, profile) {
+  if (!profile.keepAudio) return input.audioStreams;
+  for (const track of profile.keepAudio) {
+    const actual = input.audioTracks.find(item => item.index === track.index);
+    if (!actual || Object.keys(track).some(key => actual[key] !== track[key])) {
+      throw new Error('Audio tracks have changed. Probe the file and select tracks again.');
+    }
+  }
+  return profile.keepAudio.length;
+}
+
 function buildFfmpegArgs({ inputPath, outputPath, profile, config }) {
   const extension = supportedContainer(inputPath);
   const videoFilter = `format=nv12,hwupload,scale_vaapi=w='min(iw,${profile.maxWidth})':h=-2:format=nv12`;
@@ -134,18 +152,21 @@ function buildFfmpegArgs({ inputPath, outputPath, profile, config }) {
     '-filter_hw_device', 'va',
     '-i', inputPath,
     '-map', '0:v:0',
-    '-map', '0:a?',
+    ...(profile.keepAudio ? profile.keepAudio.flatMap(track => ['-map', `0:${track.index}`]) : ['-map', '0:a?']),
     '-map_metadata', '0',
     '-map_chapters', '0',
     '-vf', videoFilter,
     '-c:v', 'hevc_vaapi',
     '-qp', String(profile.qp),
     '-bf', '0',
-    '-c:a', 'aac',
-    '-b:a', config.audioBitrate,
+    '-c:a', profile.audioCodec || 'aac',
+    ...(profile.audioCodec === 'copy' ? [] : ['-b:a', profile.audioBitrate || config.audioBitrate]),
     '-max_muxing_queue_size', '4096'
   ];
 
+  if (profile.keepAudio && !profile.keepAudio.some(track => track.isDefault)) {
+    args.push('-disposition:a:0', '+default');
+  }
   if (extension === '.mkv') {
     args.push('-map', '0:s?', '-map', '0:t?', '-c:s', 'copy', '-c:t', 'copy');
   } else if (extension === '.m2ts') {
@@ -522,6 +543,7 @@ module.exports = {
   createTempOutput,
   probeFile,
   removeTemp,
+  selectedAudioCount,
   supportedContainer,
   transcode,
   verifyOutput

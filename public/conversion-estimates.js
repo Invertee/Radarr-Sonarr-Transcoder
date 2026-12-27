@@ -17,7 +17,8 @@
     // A broad HEVC QP heuristic; scene complexity and source quality vary widely.
     const videoBitrate = 3000000 * (width * height * scale ** 2 / (1920 * 1080))
       * 2 ** ((24 - profile.qp) / 6);
-    const audioBitrateTotal = audioBitsPerSecond(audioBitrate) * Math.max(0, Number(metadata.audioStreams ?? 1) || 0);
+    const count = profile.keepAudio?.length ?? metadata.keepAudio?.length ?? metadata.audioStreams ?? 1;
+    const audioBitrateTotal = audioBitsPerSecond(profile.audioBitrate || audioBitrate) * Math.max(0, Number(count) || 0);
     const bytes = (videoFactor) => Math.round((videoBitrate * videoFactor + audioBitrateTotal) * duration / 8 * 1.02);
     return { estimatedOutputBytes: bytes(1), lowerBytes: bytes(0.5), upperBytes: bytes(1.8), method: 'rough' };
   }

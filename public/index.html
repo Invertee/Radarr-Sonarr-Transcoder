@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/styles.v2.0.1.css?v=2.3.1-media-info">
   <link rel="stylesheet" href="/table-tools.v2.1.0.css?v=2.1.0">
   <link rel="stylesheet" href="/media-modal.v2.2.0.css?v=2.3.1-media-info">
-  <link rel="stylesheet" href="/conversion-profiles.v2.3.0.css">
+  <link rel="stylesheet" href="/conversion-profiles.v2.3.0.css?v=audio">
 </head>
 <body>
   <main class="page-shell">
@@ -92,9 +92,10 @@
           <select id="manualProfile" name="profileKey"></select>
         </div>
         <div class="button-row">
-          <button id="manualEstimateButton" class="button button--outline" type="button">Estimate size</button>
+          <button id="manualEstimateButton" class="button button--outline" type="button">Estimate &amp; audio</button>
           <button class="button button--primary" type="submit">Add to Queue</button>
         </div>
+        <div id="manualTracks" class="manual-estimate audio-tracks" hidden></div>
         <p id="manualSizeEstimate" class="size-estimate manual-estimate" aria-live="polite">Estimate the output size before queuing.</p>
       </form>
 
@@ -228,6 +229,19 @@
           <div class="slider-labels"><span>480p</span><span>2160p</span></div>
           <p id="profileResolutionHelp" class="profile-help">Limits video width and keeps its aspect ratio. Smaller sources stay at their original size.</p>
         </div>
+        <div class="field">
+          <label for="profileAudioCodec">Audio codec</label>
+          <select id="profileAudioCodec">
+            <option value="aac">AAC</option>
+            <option value="ac3">Dolby Digital (AC-3)</option>
+            <option value="eac3">Dolby Digital Plus (E-AC-3)</option>
+            <option value="copy">Copy original audio</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="profileAudioBitrate">Bitrate per track</label>
+          <select id="profileAudioBitrate"><option value="">Server default</option></select>
+        </div>
         <div class="button-row">
           <button id="saveProfileButton" class="button button--primary" type="submit">Save profile</button>
           <button id="deleteProfileButton" class="button button--danger button--outline" type="button" disabled>Delete profile</button>
@@ -286,6 +300,7 @@
       </header>
       <div class="probe-modal__content">
         <dl id="mediaInfoSummary" class="probe-summary"></dl>
+        <div id="probeTracks" class="audio-tracks" hidden></div>
         <details open>
           <summary>Full ffprobe information</summary>
           <pre id="mediaInfoJson" class="probe-json"></pre>
@@ -295,8 +310,8 @@
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="/conversion-estimates.js?v=2.3.1" defer></script>
-  <script src="/app.v2.3.1.js?v=2.3.1-automation" defer></script>
+  <script src="/conversion-estimates.js?v=2.3.1-audio" defer></script>
+  <script src="/app.v2.3.1.js?v=2.3.1-audio" defer></script>
   <script src="/table-tools.v2.1.0.js?v=2.1.0" defer></script>
   <script src="/episode-modal.v2.2.0.js?v=2.3.1-media-info" defer></script>
 </body>

@@ -17,3 +17,7 @@
   .profile-editor { grid-template-columns: 1fr; }
   .manual-form { grid-template-columns: 1fr; }
 }
+
+.audio-tracks { margin: 8px 0 16px; overflow-wrap: anywhere; }
+.audio-tracks label { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-weight: normal; }
+.audio-tracks input[type="checkbox"] { width: auto; flex: none; accent-color: var(--primary); }

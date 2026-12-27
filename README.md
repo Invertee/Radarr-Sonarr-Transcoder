@@ -178,21 +178,15 @@ Saved profiles are stored in SQLite and appear in the manual-file, movie and epi
 
 Movie and episode size cells show a rough output-size range for the selected profile when duration and dimensions are available. Use **Probe** to fill in missing metadata. For a manual file, enter its path, choose a profile and click **Estimate size**. Estimates update when you select another profile.
 
-During every conversion, the status card first shows the rough range and then an estimated final size based on the bytes and media duration encoded so far. The initial estimate uses a broad HEVC quality/resolution heuristic and the configured AAC bitrate for each audio stream (assuming one stream when browser metadata lacks the count). It is a guide, not a size limit: scene complexity, source quality, copied subtitles/attachments and variable bitrate can change the result substantially. Live estimates can fluctuate when later scenes differ from the opening scenes. A conversion can produce a larger file, which the preview also indicates.
+During every conversion, the status card first shows the rough range and then an estimated final size based on the bytes and media duration encoded so far. The initial estimate uses a broad HEVC quality/resolution heuristic and the configured audio bitrate for each audio stream (assuming one stream when browser metadata lacks the count). It is a guide, not a size limit: scene complexity, source quality, copied subtitles/attachments and variable bitrate can change the result substantially. Live estimates can fluctuate when later scenes differ from the opening scenes. A conversion can produce a larger file, which the preview also indicates.
 
-Profile API: `GET/POST /api/profiles`, `PUT/DELETE /api/profiles/:key`. Create/update bodies contain `name`, integer `qp` (16–36; lower is higher quality), and `maxWidth` (854, 1280, 1920, 2560 or 3840). `POST /api/media/estimate` accepts `path` and `profileKey`, probes the file and returns metadata plus a rough estimate.
+Profile API: `GET/POST /api/profiles`, `PUT/DELETE /api/profiles/:key`. Create/update bodies contain `name`, integer `qp` (16–36; lower is higher quality), `maxWidth` (854, 1280, 1920, 2560 or 3840), and optional `audioCodec` and `audioBitrate`. `POST /api/media/estimate` accepts `path` and `profileKey`, probes the file and returns metadata plus a rough estimate.
 
 ## Audio and container handling
 
-The old application forced a single stereo track. This version instead:
+Choose **Probe / audio** on a movie or episode, or **Estimate & audio** for a manual path. Tick the tracks to keep before queueing. All tracks are kept by default, including for scheduled and webhook jobs.
 
-- Maps every audio stream with `-map 0:a?`.
-- Converts every mapped audio stream to AAC.
-- Does not force `-ac 2`, so the original channel count is retained where supported by FFmpeg's AAC encoder.
-- Retains stream order and normal FFmpeg stream metadata, including language metadata.
-- Verifies that the output contains the same number of audio streams as the input before replacing the source file.
-
-`AUDIO_BITRATE=192k` applies to each output audio stream and can be changed in the environment file.
+**Profiles** sets AAC, AC-3, E-AC-3 or original audio copy. Bitrate applies per encoded track and defaults to `AUDIO_BITRATE` (192k). Copy requires a compatible container. The worker checks the selected tracks before encoding and verifies the output track count before replacement.
 
 Supported source/output containers are MKV, MP4, M4V and MOV. MKV subtitle and attachment streams are copied. MP4-family files omit subtitle and attachment streams because formats commonly present in downloaded media, such as PGS and ASS, cannot be copied safely into those containers.
 

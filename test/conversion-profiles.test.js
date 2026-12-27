@@ -149,3 +149,41 @@ test('profile API creates, edits, queues and deletes custom profiles while prote
   assert.equal(queue[0].profile.qp, 30);
   assert.equal(queue[0].profile.name, 'Small');
 });
+
+test('audio selection and profile settings survive edits, restart and retry', context => {
+  const { db, databasePath } = fixture(context);
+  const settings = { name: 'Cinema', qp: 24, maxWidth: 1920, audioCodec: 'ac3', audioBitrate: '448k' };
+  const track = { index: 3, language: 'eng', channels: 6, codec: 'dts', title: 'Main', isDefault: false };
+  db.saveCustomProfile(settings, 'medium');
+  const body = { path: path.resolve('film.mkv'), profileKey: 'medium', keepAudio: [track] };
+  db.enqueueJob(parseJobBody(body, {}));
+  db.saveCustomProfile({ ...settings, audioCodec: 'aac', audioBitrate: '128k' }, 'medium');
+  const reopened = createDatabase(databasePath, logger);
+  context.after(() => reopened.close());
+  assert.equal(reopened.listCustomProfiles()[0].audioBitrate, '128k');
+  const profile = JSON.parse(reopened.claimNextJob().profile_json);
+  const { selectedAudioCount } = require('../src/ffmpeg');
+  const input = { ...metadata, audioTracks: [{ ...track, index: 1 }, track] };
+  assert.equal(selectedAudioCount(input, profile), 1);
+  assert.throws(() => selectedAudioCount({ audioTracks: [{ ...track, language: 'fra' }] }, profile), /changed/);
+  const args = buildFfmpegArgs({ inputPath: body.path, outputPath: 'out.mkv',
+    profile: { ...profile, qp: 28 }, config: { audioBitrate: '192k' } });
+  assert.ok(args.includes('0:3') && !args.includes('0:a?'));
+  assert.equal(args[args.indexOf('-c:a') + 1], 'ac3');
+  assert.equal(args[args.indexOf('-b:a') + 1], '448k');
+  assert.deepEqual(estimateOutputSize(input, profile), estimateOutputSize({ ...metadata, audioStreams: 1 },
+    getProfile('medium'), '448k'));
+  for (const keepAudio of [[], [track, track], [{ ...track, index: -1 }], ['0:a']]) {
+    assert.throws(() => parseJobBody({ ...body, keepAudio }, {}), /audio track/);
+  }
+});
+
+test('audio copy omits bitrate and profiles reject unknown audio settings', () => {
+  const profile = { name: 'Original', maxWidth: 1280, qp: 24, audioCodec: 'copy', audioBitrate: '192k' };
+  const args = buildFfmpegArgs({ inputPath: 'in.mkv', outputPath: 'out.mkv',
+    profile: validateCustomProfile(profile), config: {} });
+  assert.equal(args[args.indexOf('-c:a') + 1], 'copy');
+  assert.ok(!args.includes('-b:a'));
+  assert.throws(() => validateCustomProfile({ ...profile, audioCodec: 'unknown' }), /codec/);
+  assert.throws(() => validateCustomProfile({ ...profile, audioBitrate: '999k' }), /bitrate/);
+});

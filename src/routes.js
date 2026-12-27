@@ -86,6 +86,22 @@ function parseJobBody(body, config, customProfiles = []) {
   }
   const profile = getProfile(requestedProfile, config.defaultProfile, customProfiles);
 
+  let keepAudio;
+  if (body.keepAudio !== undefined) {
+    if (!Array.isArray(body.keepAudio) || !body.keepAudio.length) throw badRequest('Keep at least one audio track');
+    let previous = -1;
+    keepAudio = body.keepAudio.map(track => {
+      if (!Number.isSafeInteger(track?.index) || track.index <= previous
+        || !Number.isSafeInteger(track.channels) || track.channels < 0
+        || ![track.language, track.title, track.codec].every(value => typeof value === 'string')) {
+        throw badRequest('Invalid audio track selection');
+      }
+      previous = track.index;
+      const { index, channels, language, title, codec } = track;
+      return { index, channels, language, title, codec, isDefault: track.isDefault === true };
+    });
+  }
+
   const sourceService = String(body?.sourceService || 'manual').trim().toLowerCase();
   if (!ALLOWED_SOURCES.has(sourceService)) {
     throw badRequest('sourceService must be manual, sonarr or radarr');
@@ -93,6 +109,7 @@ function parseJobBody(body, config, customProfiles = []) {
 
   return {
     path: jobPath,
+    ...(keepAudio ? { keepAudio } : {}),
     title: String(body?.title || '').trim() || path.basename(jobPath),
     profileKey: profile.key,
     sourceService,
@@ -331,6 +348,7 @@ function createRouter({ db, worker, arrClient, config, logger, startedAt }) {
       videoCodec: probe.videoCodec,
       audioStreams: probe.audioStreams,
       audioLanguages: probe.audioLanguages,
+      audioTracks: probe.audioTracks,
       subtitleStreams: probe.subtitleStreams,
       attachmentStreams: probe.attachmentStreams,
       mediaInfo: probe.mediaInfo
@@ -343,7 +361,7 @@ function createRouter({ db, worker, arrClient, config, logger, startedAt }) {
     const probe = await probeFile(job.path, config);
     response.json({
       metadata: { sizeBytes: probe.sizeBytes, durationSeconds: probe.durationSeconds,
-        width: probe.width, height: probe.height, audioStreams: probe.audioStreams },
+        width: probe.width, height: probe.height, audioStreams: probe.audioStreams, audioTracks: probe.audioTracks },
       estimate: estimateOutputSize(probe, profile, config.audioBitrate)
     });
   }));

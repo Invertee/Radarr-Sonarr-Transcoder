@@ -13,6 +13,7 @@ const {
   probeFile,
   removeTemp,
   transcode,
+  selectedAudioCount,
   verifyOutput
 } = require('./ffmpeg');
 
@@ -140,6 +141,7 @@ class QueueWorker {
       }
 
       const inputProbe = await probeFile(job.path, this.config);
+      const expectedAudio = selectedAudioCount(inputProbe, profile);
       tempPath = createTempOutput(job.id, job.path, this.config.cacheDir);
       this.activeJob.durationSeconds = inputProbe.durationSeconds;
       this.activeJob.originalBytes = inputProbe.sizeBytes;
@@ -156,7 +158,7 @@ class QueueWorker {
       });
 
       const outputProbe = await this.encode(job, profile, inputProbe, tempPath);
-      verifyOutput(inputProbe, outputProbe);
+      verifyOutput({ ...inputProbe, audioStreams: expectedAudio }, outputProbe);
       this.activeJob.outputBytes = outputProbe.sizeBytes;
       this.activeJob.sizeEstimate = { estimatedOutputBytes: outputProbe.sizeBytes, method: 'complete' };
       this.throwIfCancelled();

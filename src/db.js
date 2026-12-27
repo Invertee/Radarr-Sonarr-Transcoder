@@ -208,6 +208,10 @@ function createDatabase(databasePath, logger) {
     maxWidth INTEGER NOT NULL CHECK (maxWidth IN (854, 1280, 1920, 2560, 3840))
   )`);
 
+  const profileColumns = sqlite.prepare('PRAGMA table_info(custom_profiles)').all().map(column => column.name);
+  if (!profileColumns.includes('audioCodec')) sqlite.exec("ALTER TABLE custom_profiles ADD COLUMN audioCodec TEXT NOT NULL DEFAULT 'aac'");
+  if (!profileColumns.includes('audioBitrate')) sqlite.exec('ALTER TABLE custom_profiles ADD COLUMN audioBitrate TEXT');
+
   sqlite.exec(`CREATE TABLE IF NOT EXISTS automation (id INTEGER PRIMARY KEY, settings TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS auto_exclusions (path TEXT PRIMARY KEY);
     CREATE INDEX IF NOT EXISTS automatic_attempts ON jobs(path, requested_by, created_at);`);
@@ -425,7 +429,7 @@ function createDatabase(databasePath, logger) {
       job.eventType || null,
       job.requestedBy || 'manual',
       createdAt,
-      JSON.stringify(profile)
+      JSON.stringify(job.keepAudio ? { ...profile, keepAudio: job.keepAudio } : profile)
     );
     return { job: statements.getJob.get(Number(result.lastInsertRowid)), deduplicated: false };
   });
@@ -568,15 +572,16 @@ function createDatabase(databasePath, logger) {
   }
 
   function listCustomProfiles() {
-    return sqlite.prepare('SELECT key, name, qp, maxWidth FROM custom_profiles ORDER BY name COLLATE NOCASE, key')
+    return sqlite.prepare('SELECT key, name, qp, maxWidth, audioCodec, audioBitrate FROM custom_profiles ORDER BY name COLLATE NOCASE, key')
       .all().map((profile) => ({ ...profile, custom: !Object.hasOwn(PROFILES, profile.key) }));
   }
 
   function saveCustomProfile(input, key = `custom-${randomUUID()}`) {
     const profile = validateCustomProfile(input);
-    sqlite.prepare(`INSERT INTO custom_profiles (key, name, qp, maxWidth) VALUES (?, ?, ?, ?)
-      ON CONFLICT(key) DO UPDATE SET name = excluded.name, qp = excluded.qp, maxWidth = excluded.maxWidth`)
-      .run(key, profile.name, profile.qp, profile.maxWidth);
+    sqlite.prepare(`INSERT INTO custom_profiles (key, name, qp, maxWidth, audioCodec, audioBitrate) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET name = excluded.name, qp = excluded.qp, maxWidth = excluded.maxWidth,
+        audioCodec = excluded.audioCodec, audioBitrate = excluded.audioBitrate`)
+      .run(key, profile.name, profile.qp, profile.maxWidth, profile.audioCodec, profile.audioBitrate);
     return { key, ...profile, custom: !Object.hasOwn(PROFILES, key) };
   }
 

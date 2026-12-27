@@ -72,7 +72,12 @@ function validateCustomProfile(input) {
   if (![854, 1280, 1920, 2560, 3840].includes(maxWidth)) {
     throw new Error('Maximum resolution must be 480p, 720p, 1080p, 1440p or 2160p');
   }
-  return { name, qp, maxWidth };
+  const { audioCodec = 'aac', audioBitrate = null } = input;
+  if (!['aac', 'ac3', 'eac3', 'copy'].includes(audioCodec)) throw new Error('Unsupported audio codec');
+  if (audioBitrate !== null && !['96k', '128k', '160k', '192k', '224k', '256k', '320k', '384k', '448k', '512k', '640k'].includes(audioBitrate)) {
+    throw new Error('Unsupported audio bitrate');
+  }
+  return { name, qp, maxWidth, audioCodec, audioBitrate: audioCodec === 'copy' ? null : audioBitrate };
 }
 
 function selectProfileFromTags(tags, fallback = 'medium', customProfiles = []) {

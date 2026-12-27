@@ -115,7 +115,29 @@ function renderCacheSize(sizeBytes) {
   elements.cacheSize.textContent = sizeBytes === null || sizeBytes === undefined ? 'Unavailable' : formatBytes(sizeBytes);
 }
 
+function renderTracks(container, item, onChange) {
+  const tracks = item.audioTracks;
+  container.hidden = !tracks.length;
+  container.innerHTML = '<strong>Audio tracks to keep</strong>' + tracks.map((track, i) => {
+    const label = [`#${i + 1}`, track.language, track.title, track.codec.toUpperCase(),
+      track.channels && `${track.channels} ch`, track.isDefault && 'Default'].filter(Boolean).join(' · ');
+    const checked = !item.keepAudio || item.keepAudio.some(saved => saved.index === track.index);
+    return `<label><input type="checkbox" ${checked ? 'checked' : ''}>${escapeHtml(label)}</label>`;
+  }).join('');
+  const boxes = [...container.querySelectorAll('input')];
+  function update() {
+    const kept = tracks.filter((track, i) => boxes[i].checked);
+    for (const box of boxes) box.disabled = box.checked && kept.length === 1;
+    item.keepAudio = kept.length === tracks.length ? undefined : kept;
+  }
+  update();
+  container.onchange = () => { update(); onChange(); };
+}
+
 function showMediaInfo(item) {
+  if (item.audioTracks) {
+    renderTracks(byId('probeTracks'), item, item.service === 'sonarr' ? renderSonarrFiles : renderMovies);
+  }
   elements.mediaInfoHeading.textContent = `Media information: ${item.title}`;
   elements.mediaInfoPath.textContent = item.path;
   const rate = gbPerHour(item.sizeBytes, item.durationSeconds);
@@ -159,7 +181,8 @@ function formatAudio(item) {
     details.push(item.audioCodec);
   }
   if (Number(item.audioStreams) > 0) {
-    details.push(`${Number(item.audioStreams)} stream${Number(item.audioStreams) === 1 ? '' : 's'}`);
+    if (item.keepAudio) details.push(`Keeping ${item.keepAudio.length} of ${item.audioStreams}`);
+    else details.push(`${Number(item.audioStreams)} stream${Number(item.audioStreams) === 1 ? '' : 's'}`);
   }
   return details.length > 0 ? details.join(' · ') : 'Unknown';
 }
@@ -214,8 +237,19 @@ function updateProfileSliders() {
   elements.profileResolution.setAttribute('aria-valuetext', elements.profileResolutionValue.textContent);
 }
 
+function updateAudioCodec() {
+  const copy = byId('profileAudioCodec').value === 'copy';
+  const bitrate = byId('profileAudioBitrate');
+  bitrate.disabled = copy;
+  if (copy) bitrate.value = '';
+  bitrate.options[0].textContent = copy ? 'Original bitrate' : `Server default (${state.audioBitrate})`;
+}
+
 function editProfile() {
   const profile = state.profiles.find((item) => item.key === elements.profileEditorKey.value);
+  byId('profileAudioCodec').value = profile?.audioCodec || 'aac';
+  byId('profileAudioBitrate').value = profile?.audioBitrate || '';
+  updateAudioCodec();
   elements.profileName.value = profile?.name || '';
   elements.profileQuality.value = 36 - (profile?.qp ?? 24);
   elements.profileResolution.value = Math.max(0, profileWidths.indexOf(profile?.maxWidth ?? 1920));
@@ -248,6 +282,7 @@ function mediaEstimate(item, profileKey) {
 function renderManualEstimate() {
   const metadata = state.manualProbe;
   if (!metadata || metadata.path !== elements.manualPath.value.trim()) {
+    byId('manualTracks').hidden = true;
     elements.manualSizeEstimate.textContent = 'Estimate the output size before queuing.';
     return;
   }
@@ -267,7 +302,9 @@ async function estimateManualSize() {
       method: 'POST', body: JSON.stringify({ path: mediaPath, profileKey: elements.manualProfile.value })
     });
     if (requestId !== state.manualEstimateRequest || elements.manualPath.value.trim() !== mediaPath) return;
-    state.manualProbe = { ...result.metadata, path: mediaPath };
+    const keepAudio = previousSelection(state.manualProbe, result.metadata);
+    state.manualProbe = { ...result.metadata, path: mediaPath, keepAudio };
+    renderTracks(byId('manualTracks'), state.manualProbe, renderManualEstimate);
     renderManualEstimate();
   } catch (error) {
     if (requestId === state.manualEstimateRequest) elements.manualSizeEstimate.textContent = `Estimate unavailable: ${error.message}`;
@@ -476,7 +513,7 @@ function renderSonarrFiles() {
         <td>${escapeHtml(file.resolution || 'Unknown')}</td>
         <td>${escapeHtml(formatAudio(file))}</td>
         <td class="media-state-cell">${mediaState(file)} ${exclusionButton(file, index)}</td>
-        <td><div class="inline-actions"><button class="button button--small button--outline" type="button" data-action="probe-sonarr" data-index="${index}" ${!file.path ? 'disabled' : ''}>Probe</button><button class="button button--small button--primary" type="button" data-action="queue-sonarr" data-index="${index}" ${!file.path || file.queueStatus ? 'disabled' : ''} ${file.queueStatus ? 'data-persist-disabled="true"' : ''}>${file.queueStatus ? escapeHtml(file.queueStatus) : 'Convert'}</button></div></td>
+        <td><div class="inline-actions"><button class="button button--small button--outline" type="button" data-action="probe-sonarr" data-index="${index}" ${!file.path ? 'disabled' : ''}>Probe / audio</button><button class="button button--small button--primary" type="button" data-action="queue-sonarr" data-index="${index}" ${!file.path || file.queueStatus ? 'disabled' : ''} ${file.queueStatus ? 'data-persist-disabled="true"' : ''}>${file.queueStatus ? escapeHtml(file.queueStatus) : 'Convert'}</button></div></td>
       </tr>
     `;
   }).join('');
@@ -539,10 +576,15 @@ function renderMovies() {
         <td>${movie.hasFile ? escapeHtml(movie.resolution || 'Unknown') : '-'}</td>
         <td>${movie.hasFile ? escapeHtml(formatAudio(movie)) : '-'}</td>
         <td class="media-state-cell">${movie.hasFile ? mediaState(movie) : statusPill('unknown', 'No file')} ${exclusionButton(movie, index)}</td>
-        <td><div class="inline-actions"><button class="button button--small button--outline" type="button" data-action="probe-radarr" data-index="${index}" ${!movie.hasFile || !movie.path ? 'disabled' : ''}>Probe</button><button class="button button--small button--primary" type="button" data-action="queue-radarr" data-index="${index}" ${!movie.hasFile || !movie.path || movie.queueStatus ? 'disabled' : ''} ${movie.queueStatus ? 'data-persist-disabled="true"' : ''}>${movie.queueStatus ? escapeHtml(movie.queueStatus) : 'Convert'}</button></div></td>
+        <td><div class="inline-actions"><button class="button button--small button--outline" type="button" data-action="probe-radarr" data-index="${index}" ${!movie.hasFile || !movie.path ? 'disabled' : ''}>Probe / audio</button><button class="button button--small button--primary" type="button" data-action="queue-radarr" data-index="${index}" ${!movie.hasFile || !movie.path || movie.queueStatus ? 'disabled' : ''} ${movie.queueStatus ? 'data-persist-disabled="true"' : ''}>${movie.queueStatus ? escapeHtml(movie.queueStatus) : 'Convert'}</button></div></td>
       </tr>
     `;
   }).join('');
+}
+
+function previousSelection(item, probe) {
+  return item?.keepAudio && JSON.stringify(item.audioTracks) === JSON.stringify(probe.audioTracks)
+    ? item.keepAudio : undefined;
 }
 
 async function probeMedia(item) {
@@ -551,6 +593,7 @@ async function probeMedia(item) {
     body: JSON.stringify({ service: item.service, path: item.path })
   });
   Object.assign(item, probe, {
+    keepAudio: previousSelection(item, probe),
     resolution: probe.resolution || (probe.width && probe.height ? `${probe.width}x${probe.height}` : 'Unknown')
   });
   showMediaInfo(item);
@@ -561,6 +604,7 @@ async function queueMedia(item, profileKey) {
     path: item.path,
     title: item.title,
     profileKey,
+    keepAudio: item.keepAudio,
     sourceService: item.service,
     sourceItemId: item.itemId,
     sourceFileId: item.fileId,
@@ -732,6 +776,9 @@ function cacheElements() {
 }
 
 function bindEvents() {
+  byId('profileAudioCodec').addEventListener('change', updateAudioCodec);
+  byId('profileAudioBitrate').innerHTML += [96, 128, 160, 192, 224, 256, 320, 384, 448, 512, 640]
+    .map(rate => `<option value="${rate}k">${rate} kbps</option>`).join('');
   byId('automationForm').addEventListener('submit', async event => {
     event.preventDefault();
     try {
@@ -767,6 +814,7 @@ function bindEvents() {
         body: JSON.stringify({
           path: elements.manualPath.value,
           profileKey: elements.manualProfile.value,
+          keepAudio: state.manualProbe?.keepAudio,
           sourceService: 'manual',
           requestedBy: 'manual'
         })
@@ -855,6 +903,8 @@ function bindEvents() {
       const profile = await api(key ? `/api/profiles/${encodeURIComponent(key)}` : '/api/profiles', {
         method: key ? 'PUT' : 'POST',
         body: JSON.stringify({ name: elements.profileName.value,
+          audioCodec: byId('profileAudioCodec').value,
+          audioBitrate: byId('profileAudioBitrate').value || null,
           qp: 36 - Number(elements.profileQuality.value),
           maxWidth: profileWidths[Number(elements.profileResolution.value)] })
       });
@@ -892,6 +942,7 @@ async function initialise() {
     await loadProfiles();
     const settings = await api('/api/conversion-settings');
     state.audioBitrate = settings.audioBitrate;
+    updateAudioCodec();
     renderMovies();
     renderSonarrFiles();
   } catch (error) {
